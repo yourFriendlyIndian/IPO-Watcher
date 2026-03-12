@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ report.ipo.company_name }} - IPO Report</title>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 900px; margin: 0 auto; padding: 20px; background: #f5f5f5; }
+  .card { background: white; border-radius: 10px; padding: 24px; margin-bottom: 20px; box-shadow: 0 2px 8px rgba(0,0,0,0.08); }
+  h1 { color: #1a1a2e; }
+  h2 { font-size: 1.1rem; color: #444; border-bottom: 1px solid #eee; padding-bottom: 8px; }
+  .badge { display: inline-block; padding: 6px 16px; border-radius: 20px; font-weight: bold; }
+  .STRONG-SUBSCRIBE, .SUBSCRIBE { background: #d4edda; color: #155724; }
+  .NEUTRAL { background: #fff3cd; color: #856404; }
+  .AVOID, .STRONG-AVOID { background: #f8d7da; color: #721c24; }
+  .score-big { font-size: 3rem; font-weight: bold; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  ul { padding-left: 20px; }
+  li { margin-bottom: 4px; }
+  .back { color: #0066cc; text-decoration: none; }
+  table { width: 100%; border-collapse: collapse; }
+  td, th { padding: 8px 12px; border: 1px solid #eee; text-align: left; }
+  th { background: #f8f9fa; }
+</style>
+</head>
+<body>
+<a class="back" href="/">← Back to Dashboard</a>
+<h1>{{ report.ipo.company_name }}</h1>
+
+<div class="card">
+  <div class="score-big">{{ report.final_score.weighted_total|round(0)|int }}<span style="font-size:1.2rem;color:#999">/100</span></div>
+  <span class="badge {{ report.final_score.recommendation.replace(' ', '-') }}">{{ report.final_score.recommendation }}</span>
+  <p>{{ report.ai_narrative.final_summary }}</p>
+</div>
+
+<div class="grid2">
+  <div class="card">
+    <h2>IPO Details</h2>
+    <table>
+      <tr><th>Open Date</th><td>{{ report.ipo.open_date }}</td></tr>
+      <tr><th>Close Date</th><td>{{ report.ipo.close_date }}</td></tr>
+      <tr><th>Price Band</th><td>₹{{ report.ipo.price_band }}</td></tr>
+      <tr><th>Lot Size</th><td>{{ report.ipo.lot_size }} shares</td></tr>
+      <tr><th>Issue Size</th><td>₹{{ report.ipo.issue_size_cr }} Cr</td></tr>
+    </table>
+  </div>
+
+  <div class="card">
+    <h2>Score Breakdown</h2>
+    <table>
+      <tr><th>RHP Fundamentals (45%)</th><td>{{ report.final_score.rhp_score }}</td></tr>
+      <tr><th>YouTube Consensus (30%)</th><td>{{ report.final_score.youtube_score }}</td></tr>
+      <tr><th>Market Conditions (25%)</th><td>{{ report.final_score.market_score }}</td></tr>
+      <tr><th><strong>Final Score</strong></th><td><strong>{{ report.final_score.weighted_total }}</strong></td></tr>
+    </table>
+  </div>
+</div>
+
+<div class="card">
+  <h2>Market Conditions</h2>
+  <table>
+    <tr><th>Nifty</th><td>{{ report.market_risk.nifty_level|round(0)|int }} ({{ "%+.1f"|format(report.market_risk.nifty_30d_change_pct) }}% 30d)</td></tr>
+    <tr><th>India VIX</th><td>{{ report.market_risk.india_vix }}</td></tr>
+    <tr><th>FII Net (10d)</th><td>₹{{ report.market_risk.fii_net_10d_cr }} Cr</td></tr>
+    <tr><th>Risk Level</th><td>{{ report.market_risk.risk_level }}</td></tr>
+    <tr><th>IPO Sentiment</th><td>{{ report.market_risk.ipo_market_sentiment }}</td></tr>
+  </table>
+</div>
+
+<div class="grid2">
+  <div class="card">
+    <h2>Red Flags</h2>
+    {% if report.rhp_analysis.red_flags %}
+    <ul>{% for f in report.rhp_analysis.red_flags %}<li>{{ f }}</li>{% endfor %}</ul>
+    {% else %}<p>None identified</p>{% endif %}
+  </div>
+  <div class="card">
+    <h2>Positive Factors</h2>
+    {% if report.rhp_analysis.positive_factors %}
+    <ul>{% for f in report.rhp_analysis.positive_factors %}<li>{{ f }}</li>{% endfor %}</ul>
+    {% else %}<p>None identified</p>{% endif %}
+  </div>
+</div>
+
+<div class="card">
+  <h2>YouTube Analyst Consensus</h2>
+  <p>Videos analyzed: {{ report.youtube_analysis.videos_analyzed }} | Consensus: <strong>{{ report.youtube_analysis.consensus }}</strong></p>
+  {% if report.youtube_analysis.top_concerns %}
+  <p><strong>Top concerns:</strong></p>
+  <ul>{% for c in report.youtube_analysis.top_concerns %}<li>{{ c }}</li>{% endfor %}</ul>
+  {% endif %}
+</div>
+</body>
+</html>

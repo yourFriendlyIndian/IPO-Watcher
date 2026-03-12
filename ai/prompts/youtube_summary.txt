@@ -1,0 +1,19 @@
+You are analyzing YouTube video transcripts from Indian financial analysts about an upcoming IPO.
+
+Summarize the analyst's recommendation and key points from the transcript below. Focus on:
+1. Overall recommendation (subscribe / avoid / neutral)
+2. Key reasons for the recommendation
+3. Valuation assessment
+4. Main concerns raised
+5. Positive factors highlighted
+
+Respond in JSON format:
+{
+  "recommendation": "subscribe|avoid|neutral",
+  "confidence": "high|medium|low",
+  "key_reasons": ["..."],
+  "valuation_view": "cheap|fair|expensive",
+  "main_concerns": ["..."],
+  "positive_points": ["..."],
+  "summary": "2-3 sentence summary"
+}

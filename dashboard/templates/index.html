@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>IPO Analysis Dashboard</title>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 1100px; margin: 0 auto; padding: 20px; background: #f5f5f5; }
+  h1 { color: #1a1a2e; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 16px; }
+  .card { background: white; border-radius: 10px; padding: 20px; box-shadow: 0 2px 8px rgba(0,0,0,0.08); }
+  .card h2 { font-size: 1.1rem; margin: 0 0 8px; }
+  .badge { display: inline-block; padding: 4px 10px; border-radius: 20px; font-weight: bold; font-size: 0.8rem; }
+  .STRONG-SUBSCRIBE, .SUBSCRIBE { background: #d4edda; color: #155724; }
+  .NEUTRAL { background: #fff3cd; color: #856404; }
+  .AVOID, .STRONG-AVOID { background: #f8d7da; color: #721c24; }
+  .score { font-size: 2rem; font-weight: bold; color: #333; }
+  .meta { color: #666; font-size: 0.85rem; margin-top: 8px; }
+  a { color: #0066cc; text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .empty { text-align: center; color: #999; padding: 60px; }
+</style>
+</head>
+<body>
+<h1>IPO Analysis Dashboard</h1>
+<p>{{ reports|length }} report(s) generated</p>
+
+{% if reports %}
+<div class="grid">
+{% for r in reports %}
+<div class="card">
+  <h2><a href="/report/{{ r.report_id }}">{{ r.company }}</a></h2>
+  <div class="score">{{ r.score|round(0)|int }}<span style="font-size:1rem;color:#999">/100</span></div>
+  <span class="badge {{ r.recommendation.replace(' ', '-') }}">{{ r.recommendation }}</span>
+  <div class="meta">
+    Open: {{ r.open_date or 'N/A' }}<br>
+    Generated: {{ r.generated_at[:10] if r.generated_at else 'N/A' }}
+  </div>
+</div>
+{% endfor %}
+</div>
+{% else %}
+<div class="empty">No reports yet. Run the n8n workflow to generate your first IPO analysis.</div>
+{% endif %}
+</body>
+</html>
