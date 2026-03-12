@@ -36,6 +36,10 @@ def compute_final_score(rhp: dict, youtube: dict, market: dict) -> dict:
         weighted -= DEBT_EQUITY_PENALTY
         penalties.append(f"High debt/equity ratio ({debt_equity:.1f}x): -{DEBT_EQUITY_PENALTY} pts")
 
+
+    # Add points for Grey market premium
+
+
     # Hard overrides regardless of score
     india_vix = market.get("india_vix", 15.0)
     if india_vix > VIX_CAP_THRESHOLD:
