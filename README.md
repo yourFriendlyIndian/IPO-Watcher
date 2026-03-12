@@ -1,41 +1,43 @@
-# IPO Analysis AI Automation
+# IPO-Watcher
 
 An AI-powered automation system that analyzes upcoming Indian IPOs and delivers scored investment recommendations by combining Red Herring Prospectus (RHP) analysis, YouTube analyst sentiment, and live market conditions.
 
 ---
 
-## High-Level Design
+## Architecture
 
 ```
-┌─────────────────────────────────────────────────────────────────────┐
-│                        n8n Workflow Orchestrator                    │
-│   Schedule (Mon/Thu 7AM IST) ──► Discover IPOs ──► Split per IPO   │
-│                                        │                            │
-│                          ┌─────────────┼─────────────┐             │
-│                          ▼             ▼             ▼             │
-│                     Analyze RHP  Analyze YouTube  Market Risk       │
-│                          │             │             │             │
-│                          └─────────────┴─────────────┘             │
-│                                        │                            │
-│                                 Generate Report                     │
-│                                        │                            │
-│                          ┌─────────────┼─────────────┐             │
-│                          ▼             ▼             ▼             │
-│                       Telegram       Notion     Google Sheets       │
-└─────────────────────────────────────────────────────────────────────┘
+LangGraph Pipeline (Python process)
+  APScheduler ──► run_pipeline() ──► discover upcoming IPOs
+                                           │
+                                  ┌────────┼────────┐
+                                  ▼        ▼        ▼
+                             Analyze    Analyze   Market
+                               RHP      YouTube    Risk
+                             (async   (async     (async
+                              gather — all 3 run in parallel)
+                                  │        │        │
+                                  └────────┴────────┘
+                                           │
+                                    Generate Report
+                                    (score + AI narrative)
+                                           │
+                             ┌─────────────┼─────────────┐
+                             ▼             ▼             ▼
+                          Telegram       Notion     Google Sheets
 
-┌──────────────────────────────────────────────────────────────────────┐
-│                       Python Backend (FastAPI)                       │
-│                                                                      │
-│   scrapers/          processors/           aggregator/               │
-│   ├─ Chittorgarh     ├─ rhp_processor      ├─ scoring_engine         │
-│   ├─ rhp_downloader  ├─ youtube_processor  └─ report_builder         │
-│   └─ market_data     └─ market_risk                                  │
-│                                                                      │
-│   ai/  (provider abstraction — swap Claude ↔ OpenAI via .env only)  │
-│   ├─ base_provider   ├─ claude_provider   ├─ openai_provider         │
-│   └─ provider_factory                                                │
-└──────────────────────────────────────────────────────────────────────┘
+┌────────────────────────────────────────────────────────────┐
+│                    Python Modules (unchanged)               │
+│                                                            │
+│   scrapers/          processors/           aggregator/     │
+│   ├─ Chittorgarh     ├─ rhp_processor      ├─ scoring_engine│
+│   ├─ rhp_downloader  ├─ youtube_processor  └─ report_builder│
+│   └─ market_data     └─ market_risk                        │
+│                                                            │
+│   ai/  (provider abstraction — swap Claude ↔ OpenAI via .env only)
+│   ├─ base_provider   ├─ claude_provider   ├─ openai_provider│
+│   └─ provider_factory                                      │
+└────────────────────────────────────────────────────────────┘
 
 ┌─────────────────────────────────────┐
 │     Web Dashboard (FastAPI port 8080)│
@@ -66,10 +68,16 @@ Hard Overrides (applied after scoring):
 ## Project Structure
 
 ```
-IPO/
+IPO-Watcher/
 ├── .env.example              # Template — copy to .env and fill in keys
 ├── config.py                 # Central config loader (reads .env)
 ├── requirements.txt          # All Python dependencies
+│
+├── workflow/                 # LangGraph pipeline
+│   ├── state.py              # IPOState TypedDict (shared graph state)
+│   ├── nodes.py              # One async function per pipeline step
+│   ├── graph.py              # StateGraph wiring + run_pipeline() entry point
+│   └── scheduler.py          # APScheduler daemon (Mon/Thu 7AM IST)
 │
 ├── ai/                       # AI provider abstraction layer
 │   ├── base_provider.py      # Abstract interface (AIMessage, AIResponse)
@@ -101,24 +109,11 @@ IPO/
 │   ├── notion_writer.py
 │   └── sheets_writer.py
 │
-├── api/                      # FastAPI HTTP server (n8n calls these)
-│   ├── server.py             # App entry point + API key middleware
-│   └── routes/
-│       ├── ipo_discovery.py  # POST /discover-ipos
-│       ├── rhp_analysis.py   # POST /analyze-rhp
-│       ├── youtube_analysis.py  # POST /analyze-youtube
-│       ├── market_risk.py    # POST /market-risk
-│       └── report.py         # POST /generate-report
-│
 ├── dashboard/                # Web UI (port 8080)
 │   ├── app.py
 │   └── templates/
 │       ├── index.html        # Report list
 │       └── report.html       # Report detail
-│
-├── n8n/
-│   └── workflows/
-│       └── ipo_analysis_main.json  # Import this into n8n
 │
 ├── storage/                  # Auto-created at runtime
 │   ├── pdfs/                 # Downloaded RHP PDFs
@@ -130,6 +125,7 @@ IPO/
     ├── test_scrapers.py
     ├── test_ai_providers.py
     ├── test_aggregator.py
+    ├── test_workflow.py       # Workflow node tests (mocked, no API keys needed)
     └── fixtures/
         └── sample_rhp_excerpt.txt
 ```
@@ -137,6 +133,14 @@ IPO/
 ---
 
 ## Package Overview
+
+### `workflow/` — LangGraph Pipeline
+The pipeline is pure Python — no separate server required. LangGraph's `StateGraph` wires the nodes; `asyncio.gather()` in `parallel_analysis_node` runs RHP analysis, YouTube analysis, and market risk concurrently.
+
+- **`state.py`** — `IPOState` TypedDict: one IPO per run, optional analysis results, accumulated error list.
+- **`nodes.py`** — `parallel_analysis_node`, `generate_report_node`, `deliver_node`, `error_handler_node`, plus the `discover_ipos_node` helper called before the graph starts.
+- **`graph.py`** — Compiles the graph and exposes `run_pipeline()`. Run directly with `python -m workflow.graph` for a one-off execution.
+- **`scheduler.py`** — APScheduler daemon. Fires `run_pipeline()` every Monday and Thursday at 07:00 IST (01:30 UTC).
 
 ### `ai/` — AI Provider Abstraction
 Decouples all LLM calls from provider-specific code. Every module calls `get_provider()` and uses the `BaseAIProvider` interface. Switching providers requires only changing one `.env` variable — no code changes.
@@ -153,7 +157,7 @@ Decouples all LLM calls from provider-specific code. Every module calls `get_pro
 - **`market_data_scraper.py`** — Fetches FII/DII net buy/sell data from the NSE API for the last N trading days.
 
 ### `processors/` — Analysis Engines
-- **`rhp_processor.py`** — Most complex module. Extracts text by section (Risk Factors, Objects of Issue, Financials, etc.), chunks large sections to fit token limits, runs AI analysis per chunk, then synthesizes into a single `RHPAnalysis` result.
+- **`rhp_processor.py`** — Extracts text by section (Risk Factors, Objects of Issue, Financials, etc.), chunks large sections to fit token limits, runs AI analysis per chunk, then synthesizes into a single `RHPAnalysis` result.
 - **`youtube_processor.py`** — Searches YouTube Data API v3 for analyst videos, fetches transcripts via `youtube-transcript-api` (free, no quota cost), summarizes each via AI, then aggregates into a consensus score.
 - **`market_risk_processor.py`** — Fetches Nifty 50, India VIX, and Sensex via `yfinance`. Combines with FII/DII data to produce a risk score (0–1) and recommendation modifier. Cached for 4 hours.
 
@@ -166,23 +170,8 @@ Decouples all LLM calls from provider-specific code. Every module calls `get_pro
 - **`notion_writer.py`** — Creates a new Notion database page with structured properties + narrative body.
 - **`sheets_writer.py`** — Appends a summary row to Google Sheets via service account credentials. Auto-creates header row if sheet is empty.
 
-### `api/` — FastAPI HTTP Server
-The Python backend that n8n calls. Protected by `X-API-Key` header middleware. All endpoints accept/return JSON.
-
-| Endpoint | Method | Description |
-|----------|--------|-------------|
-| `/health` | GET | Health check + shows active AI provider |
-| `/discover-ipos` | POST | Scrape upcoming IPOs |
-| `/analyze-rhp` | POST | Download + AI-analyze RHP PDF |
-| `/analyze-youtube` | POST | YouTube search + transcript analysis |
-| `/market-risk` | POST | Current Nifty/VIX/FII market risk |
-| `/generate-report` | POST | Score + report + deliver to all outputs |
-
 ### `dashboard/` — Web UI
 A lightweight FastAPI app (separate process, port 8080) that reads JSON files from `storage/reports/` and renders them as HTML. No database needed.
-
-### `n8n/` — Workflow Orchestrator
-A pre-built n8n workflow JSON that wires all 5 API endpoints together. Runs on a schedule (Mon/Thu 7AM IST) or manually triggered. Handles one IPO at a time in sequence to respect API rate limits.
 
 ---
 
@@ -190,7 +179,6 @@ A pre-built n8n workflow JSON that wires all 5 API endpoints together. Runs on a
 
 ### 1. Prerequisites
 - Python 3.11+
-- n8n (self-hosted or cloud)
 
 ### 2. Install Dependencies
 ```bash
@@ -233,8 +221,9 @@ NOTION_DATABASE_ID=...
 GOOGLE_SHEETS_ID=...
 GOOGLE_CREDENTIALS_JSON=./google-creds.json
 
-# Internal API security key
-API_SECRET_KEY=<generate with: python -c "import secrets; print(secrets.token_hex(32))">
+# Optional — LangSmith visual run tracing (free at smith.langchain.com)
+LANGCHAIN_API_KEY=ls__...
+LANGCHAIN_PROJECT=ipo-analysis
 ```
 
 ### 4. External Service Setup
@@ -259,13 +248,18 @@ API_SECRET_KEY=<generate with: python -c "import secrets; print(secrets.token_he
 
 ## Running the Project
 
-### Start the API Server (n8n backend)
+### Run the pipeline once (manual trigger)
 ```bash
 cd /Users/nikhilprasanna/IPO-Watcher
-uvicorn api.server:app --host 0.0.0.0 --port 8001 --reload
+python -m workflow.graph
 ```
-API available at: `http://localhost:8001`
-Interactive docs: `http://localhost:8001/docs`
+This discovers all upcoming IPOs and runs the full analysis pipeline for each. Reports are saved to `storage/reports/` and delivered to all configured output channels.
+
+### Start the scheduled daemon
+```bash
+python -m workflow.scheduler
+```
+Runs the pipeline automatically every **Monday and Thursday at 07:00 IST** (01:30 UTC). Keep this process running in the background (e.g. via `screen`, `tmux`, or a systemd service).
 
 ### Start the Web Dashboard
 ```bash
@@ -273,10 +267,20 @@ uvicorn dashboard.app:app --host 0.0.0.0 --port 8080 --reload
 ```
 Dashboard available at: `http://localhost:8080`
 
-### Run Both Together (background)
+---
+
+## Observability with LangSmith (optional)
+
+[LangSmith](https://smith.langchain.com) is LangChain's free observability platform. When `LANGCHAIN_API_KEY` is set in `.env`, every pipeline run is automatically traced with:
+- Visual node-by-node execution timeline
+- Input/output at each node
+- Token usage per AI call
+- Error highlighting
+
+Free tier: unlimited traces. Sign up at `smith.langchain.com`, create a project, and set:
 ```bash
-uvicorn api.server:app --port 8001 &
-uvicorn dashboard.app:app --port 8080 &
+LANGCHAIN_API_KEY=ls__...
+LANGCHAIN_PROJECT=ipo-analysis
 ```
 
 ---
@@ -291,7 +295,7 @@ AI_PROVIDER=claude    # Use Anthropic Claude (best for large PDFs)
 AI_PROVIDER=openai    # Use OpenAI GPT-4o
 ```
 
-Then restart the API server. The provider_factory uses `lru_cache` so restart is required to pick up the change.
+The `provider_factory` uses `lru_cache`, so restart the pipeline process after changing this.
 
 ---
 
@@ -302,64 +306,13 @@ cd /Users/nikhilprasanna/IPO-Watcher
 pytest tests/ -v
 ```
 
-Run a specific test file:
+Run specific suites:
 ```bash
-pytest tests/test_aggregator.py -v       # Scoring logic (no API keys needed)
-pytest tests/test_scrapers.py -v         # Scraper unit tests (no API keys needed)
-pytest tests/test_ai_providers.py -v     # Requires AI API key in .env
+pytest tests/test_aggregator.py -v    # Scoring logic (no API keys needed)
+pytest tests/test_scrapers.py -v      # Scraper unit tests (no API keys needed)
+pytest tests/test_workflow.py -v      # Workflow nodes, all mocked (no API keys needed)
+pytest tests/test_ai_providers.py -v  # Requires AI API key in .env
 ```
-
----
-
-## Testing API Endpoints Manually
-
-```bash
-# Health check (no auth required)
-curl http://localhost:8001/health
-
-# Discover upcoming IPOs
-curl -X POST http://localhost:8001/discover-ipos \
-  -H "X-API-Key: your-api-secret-key" \
-  -H "Content-Type: application/json" \
-  -d '{"days_ahead": 21, "min_issue_size_cr": 50}'
-
-# Market risk (fast, no AI calls)
-curl -X POST http://localhost:8001/market-risk \
-  -H "X-API-Key: your-api-secret-key" \
-  -H "Content-Type: application/json" \
-  -d '{}'
-
-# Analyze RHP (slow — 2-5 minutes, downloads PDF + AI analysis)
-curl -X POST http://localhost:8001/analyze-rhp \
-  -H "X-API-Key: your-api-secret-key" \
-  -H "Content-Type: application/json" \
-  -d '{"company_name": "Ather Energy", "rhp_url": "https://..."}'
-
-# YouTube analysis
-curl -X POST http://localhost:8001/analyze-youtube \
-  -H "X-API-Key: your-api-secret-key" \
-  -H "Content-Type: application/json" \
-  -d '{"company_name": "Ather Energy", "ipo_open_date": "15-Mar-2026"}'
-```
-
----
-
-## Setting Up n8n Workflow
-
-1. Start n8n:
-   ```bash
-   npx n8n start
-   # or: docker run -p 5678:5678 n8nio/n8n
-   ```
-2. Open `http://localhost:5678`
-3. **Import workflow**: Settings → Import → Upload `n8n/workflows/ipo_analysis_main.json`
-4. Set n8n environment variables:
-   - `API_BASE_URL` = `http://localhost:8001`
-   - `API_SECRET_KEY` = same value as your `.env`
-5. **Activate** the workflow
-6. Click **Execute Workflow** to run manually and test
-
-The workflow runs automatically every **Monday and Thursday at 7:00 AM IST**.
 
 ---
 
@@ -384,11 +337,14 @@ Pranjal Kamra · CA Rachana Ranade · Akshat Shrivastava · NDTV Profit · ET Ma
 
 | Package | Purpose |
 |---------|---------|
-| `fastapi` + `uvicorn` | HTTP API server |
+| `langgraph` | Pipeline orchestration (StateGraph) |
+| `apscheduler` | Cron scheduling (Mon/Thu 7AM IST) |
+| `langsmith` | Optional visual run tracing |
+| `fastapi` + `uvicorn` | Web dashboard only |
 | `anthropic` | Claude AI SDK |
 | `openai` | OpenAI GPT SDK |
 | `tiktoken` | Token counting for OpenAI models |
-| `httpx` | Async HTTP client for scraping/downloads |
+| `httpx` | HTTP client for scraping/downloads |
 | `beautifulsoup4` + `lxml` | HTML parsing (Chittorgarh scraper) |
 | `pdfplumber` | PDF text extraction (RHP analysis) |
 | `PyMuPDF` | PDF fallback parser |
@@ -397,12 +353,11 @@ Pranjal Kamra · CA Rachana Ranade · Akshat Shrivastava · NDTV Profit · ET Ma
 | `yfinance` | Nifty / VIX / Sensex market data |
 | `pandas` | Data manipulation for market data |
 | `python-dotenv` | `.env` file loader |
-| `pydantic` | Request/response validation in FastAPI |
 | `gspread` + `google-auth` | Google Sheets integration |
 | `notion-client` | Notion API integration |
 | `python-telegram-bot` | Telegram bot messaging |
 | `jinja2` | HTML templating for dashboard |
-| `pytest` | Test runner |
+| `pytest` + `pytest-asyncio` | Test runner |
 
 ---
 
